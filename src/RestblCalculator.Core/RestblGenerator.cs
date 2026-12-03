@@ -93,20 +93,19 @@ public sealed partial class RestblGenerator
             .ToArray();
 
         List<string> warnings = [];
-        if (Game.Detect(mod) is { } detected && detected != _game.Id)
-            warnings.Add($"This looks like a {Game.All().First(g => g.Id == detected).Name} mod, but the table is for {_game.Name}.");
-
-        (string Path, string Full)[] visit = files.Where(f => FileVersion(f.Path) is not { } v || v == version).ToArray();
-        foreach (IGrouping<int, string> other in files.Except(visit)
-                     .Where(f => !f.Path.EndsWith(".rsizetable.zs", StringComparison.Ordinal))
-                     .GroupBy(f => FileVersion(f.Path)!.Value, f => f.Path))
-        {
-            warnings.Add($"Skipped {other.Count()} file{(other.Count() == 1 ? "" : "s")} for {VersionName(other.Key)} "
-                         + $"({string.Join(", ", other.Take(3))}{(other.Count() > 3 ? ", ..." : "")}), which {VersionName(version)} doesn't load.");
-        }
 
         byte[] vanillaTable = _vanilla.GetOrAdd(version, _ => TableData.Load(_game, version).ToBinary());
         ResourceSizeTable vanilla = ResourceSizeTable.FromBinary(vanillaTable);
+
+        (string Path, string Full)[] visit = files.Where(f => FileVersion(f.Path) is not { } v || v == version || vanilla.Contains(_game.CanonicalName(f.Path))).ToArray();
+        foreach (IGrouping<int, string> other in files.Except(visit)
+                     .Where(f => !Path.GetFileName(f.Path).StartsWith("ResourceSizeTable.", StringComparison.OrdinalIgnoreCase))
+                     .GroupBy(f => FileVersion(f.Path)!.Value, f => f.Path))
+        {
+            warnings.Add($"Skipped {other.Count()} file{(other.Count() == 1 ? "" : "s")} named for {VersionName(other.Key)} "
+                         + $"({string.Join(", ", other.Take(3))}{(other.Count() > 3 ? ", ..." : "")}), which the {VersionName(version)} table has never listed. "
+                         + "If the mod is for a newer version, pick that version.");
+        }
 
         Scan scan = new(version, vanilla);
         int done = 0, modified = 0;
