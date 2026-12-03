@@ -89,15 +89,33 @@ public abstract class Game(string id, string name, string? dataRoot)
         bool wiiU = Path.GetFileName(mod) == "content" || folders.Contains("content") || folders.Contains("aoc");
         if (wiiU && !folders.Contains("romfs")) return Botw.WiiUId;
 
+        Game[] games = All();
+        HashSet<string> present = new(RomfsFolders(mod, 0).Select(Path.GetFileName).OfType<string>(), StringComparer.OrdinalIgnoreCase);
+        string[] matches = games.Where(g => g.Id != Botw.WiiUId)
+            .Where(g => g.GameFolders.Any(f => present.Contains(f) && games.All(o => Family(o) == Family(g) || !o.GameFolders.Contains(f))))
+            .Select(g => g.Id)
+            .ToArray();
+        if (matches.Length == 1) return matches[0];
+        if (matches.Length > 1) return null;
+
         foreach (string file in Directory.EnumerateFiles(mod, "*", SearchOption.AllDirectories).Take(5000))
         {
             string fileName = Path.GetFileName(file);
             if (fileName.Contains("Nin_Ounce", StringComparison.Ordinal)) return Oot.OotId;
             if (fileName.EndsWith(".srsizetable", StringComparison.Ordinal) || Botw.IsBotwFile(fileName)) return Botw.SwitchId;
-            if (fileName.EndsWith(".rsizetable.zs", StringComparison.Ordinal) || fileName.Contains("Nin_NX_NVN", StringComparison.Ordinal)) return Totk.TotkId;
+            if (fileName.Contains("Nin_NX_NVN", StringComparison.Ordinal)) return Totk.TotkId;
         }
 
         return null;
+    }
+
+    private static string Family(Game game) => game is Botw ? Botw.SwitchId : game.Id;
+
+    private static IEnumerable<string> RomfsFolders(string dir, int depth)
+    {
+        IEnumerable<string> children = Directory.EnumerateDirectories(dir, "*", ModSearch);
+        if (Path.GetFileName(dir).Equals("romfs", StringComparison.OrdinalIgnoreCase)) return children;
+        return depth == MaxModDepth ? [] : children.Where(c => !Path.GetFileName(c).StartsWith('.')).SelectMany(c => RomfsFolders(c, depth + 1));
     }
 }
 
