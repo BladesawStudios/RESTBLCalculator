@@ -75,6 +75,10 @@ public abstract class Game(string id, string name, string? dataRoot)
 
     public virtual void PrepareImport(string dump) { }
 
+    public virtual string MergedRoot(string folder) => Path.Combine(folder, "romfs");
+
+    public virtual void PrepareMergedOutput(string folder) { }
+
     public static string? Detect(string mod)
     {
         mod = Path.TrimEndingDirectorySeparator(Path.GetFullPath(mod));
@@ -289,6 +293,25 @@ public sealed class Botw(bool wiiU, string? dataRoot) : Game(wiiU ? WiiUId : Swi
 
     public override bool IsModRoot(string dir)
         => Path.GetFileName(dir).Equals(wiiU ? "content" : "romfs", StringComparison.OrdinalIgnoreCase) || Look(dir) is not null;
+
+    public override string MergedRoot(string folder) => Path.Combine(folder, wiiU ? "content" : "romfs");
+
+    public override void PrepareMergedOutput(string folder)
+    {
+        string rules = Path.Combine(folder, "rules.txt");
+        if (!wiiU || File.Exists(rules)) return;
+
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(rules, """
+            [Definition]
+            titleIds = 00050000101C9300,00050000101C9400,00050000101C9500
+            name = Merged RSTB
+            path = "The Legend of Zelda: Breath of the Wild/Mods/Merged RSTB"
+            description = The resource size table for the other mods in this folder, made by RESTBL Calculator.
+            version = 3
+
+            """);
+    }
 
     private ModRoots? Look(string? dir)
     {

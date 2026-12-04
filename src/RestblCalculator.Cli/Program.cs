@@ -2,10 +2,12 @@ using RestblCalculator.Core;
 
 const string Usage = """
     usage: restbl <mod or folder of mods> [--game id] [--version 1.4.3] [--dry-run]
+           restbl <folder of mods> --merge [--out folder] [--game id] [--version 1.4.3] [--dry-run]
            restbl import <game id> <version> <folder[|prefix]>... [--out data folder]
-      games: totk, oot, botw-switch, botw-wiiu. Every mod in a folder gets its own table. The game is worked out from the mods
-      when it can be, and the version defaults to the one a mod already has a RESTBL for, else the latest. Import folders overlay
-      in order, oldest version first.
+      games: totk, oot, botw-switch, botw-wiiu. Every mod in a folder gets its own table, or with --merge one table covers them
+      all, written to --out or 00_MERGED_RESTBL in the folder. The game is worked out from the mods when it can be, and the
+      version defaults to the one a mod already has a RESTBL for, else the latest. Import folders overlay in order, oldest
+      version first.
     """;
 
 List<string> rest = [.. args];
@@ -15,6 +17,7 @@ try
     if (rest.Count > 0 && rest[0] == "import") return Import(output);
 
     bool dryRun = rest.Remove("--dry-run");
+    bool merge = rest.Remove("--merge");
     string? gameId = Option("--game");
     int? version = Option("--version") is { } text ? ParseVersion(text) : null;
 
@@ -41,9 +44,12 @@ try
     }
 
     IReadOnlyList<string> mods = game.FindMods(rest[0]);
-    if (mods.Count == 1)
+    if (merge || mods.Count == 1)
     {
-        RestblResult result = generator.Generate(mods[0], version ?? generator.DefaultVersion(game.FindRoots(mods[0]).Main), write: !dryRun);
+        RestblResult result = merge
+            ? generator.GenerateMerged(mods, version ?? MergeVersion(game, generator, mods), output ?? RestblGenerator.MergedFolder(rest[0]), write: !dryRun)
+            : generator.Generate(mods[0], version ?? generator.DefaultVersion(game.FindRoots(mods[0]).Main), write: !dryRun);
+        if (merge) Console.WriteLine($"Merging {mods.Count} mod{(mods.Count == 1 ? "" : "s")}.");
 
         foreach (RestblEntry e in result.Entries)
             Console.WriteLine($"{(e.Removed ? "-" : e.Added ? "+" : e.Grown ? "^" : "=")} {e.Name}  {e.Vanilla?.ToString() ?? "-"} -> {(e.Removed ? "-" : e.Size)}");
@@ -77,6 +83,11 @@ catch (Exception e) when (e is IOException or InvalidDataException or InvalidOpe
     Console.Error.WriteLine(e.Message);
     return 1;
 }
+
+static int MergeVersion(Game game, RestblGenerator generator, IReadOnlyList<string> mods)
+    => mods.SelectMany(m => RestblGenerator.ModVersions(game.FindRoots(m).Main)).Distinct().Where(generator.Versions.Contains).ToArray() is [var only]
+        ? only
+        : generator.Latest;
 
 static string Summary(Game game, RestblResult result)
     => $"{result.Modified} of {result.Files} files aren't vanilla {game.Name} {RestblGenerator.VersionName(result.Version)}: "

@@ -258,6 +258,15 @@ public sealed class App : IDisposable
         Widgets.Tip("Works out every mod's entries without writing anything.");
         ImGui.EndDisabled();
 
+        ImGui.SameLine(0, Theme.Px(24));
+        ImGui.BeginDisabled(!idle || _folderList.Length < 2);
+        if (Widgets.PrimaryButton("Merge into one table")) StartMerge(write: true);
+        Widgets.Tip("Writes one table covering every mod in the folder to 00_MERGED_RESTBL inside it, for running the mods together. Where mods change the same file, the entry fits the largest.");
+        ImGui.SameLine();
+        if (ImGui.Button("Preview merge")) StartMerge(write: false);
+        Widgets.Tip("Works out the merged table without writing anything.");
+        ImGui.EndDisabled();
+
         if (_run is null) return;
         ImGui.SameLine();
         (int done, int total) = _progress;
@@ -563,13 +572,36 @@ public sealed class App : IDisposable
         if (modChanged || folderChanged) DefaultVersion();
     }
 
-    private void Start(string[] mods, string root, bool write)
+    private void SaveChoices()
     {
         _config.Game = _games[_game].Id;
         _config.Mod = _mod;
         _config.ModsFolder = _folder;
         _config.Version = _version;
         _config.Save();
+    }
+
+    private void StartMerge(bool write)
+    {
+        SaveChoices();
+
+        RestblGenerator generator = _generator!;
+        int version = _version;
+        string[] mods = _folderList;
+        string output = RestblGenerator.MergedFolder(_folder);
+        _runMods = [];
+        _runRoot = _folder;
+        _runMod = 0;
+        _runWrote = write;
+        _progress = default;
+        _error = null;
+        _run = Task.Run<IReadOnlyList<ModResult>>(() =>
+            [new ModResult(output, generator.GenerateMerged(mods, version, output, write, new Progress(p => _progress = p)), null, null)]);
+    }
+
+    private void Start(string[] mods, string root, bool write)
+    {
+        SaveChoices();
 
         RestblGenerator generator = _generator!;
         int version = _version;

@@ -82,22 +82,51 @@ public sealed partial class RestblGenerator
         return results;
     }
 
+    public static string MergedFolder(string folder) => Path.Combine(folder, "00_MERGED_RESTBL");
+
     public RestblResult Generate(string mod, int version, bool write = true, IProgress<(int Done, int Total)>? progress = null)
+    {
+        ModRoots roots = _game.FindRoots(mod);
+        return Run([("", roots)], version, roots.Main, write, progress, []);
+    }
+
+    public RestblResult GenerateMerged(IReadOnlyList<string> mods, int version, string output, bool write = true, IProgress<(int Done, int Total)>? progress = null)
+    {
+        List<string> warnings = [];
+        List<(string Label, ModRoots Roots)> sources = [];
+        foreach (string mod in mods)
+        {
+            if (Game.Detect(mod) is { } detected && detected != _game.Id)
+                warnings.Add($"Left out {Path.GetFileName(mod)}, which looks like a {Game.All().First(g => g.Id == detected).Name} mod.");
+            else
+                sources.Add((Path.GetFileName(mod), _game.FindRoots(mod)));
+        }
+
+        if (sources.Count == 0) throw new InvalidOperationException($"No {_game.Name} mods to merge.");
+
+        string[] ownTables = sources.Where(s => File.Exists(Path.Combine(s.Roots.Main, "System", "Resource", TableName(version)))).Select(s => s.Label).ToArray();
+        if (ownTables.Length > 0)
+            warnings.Add($"{ownTables.Length} mod{(ownTables.Length == 1 ? "" : "s")} ({string.Join(", ", ownTables.Take(3))}{(ownTables.Length > 3 ? ", ..." : "")}) "
+                         + "still carry their own table for this version, which can be loaded instead of the merged one. Remove those tables.");
+
+        if (write) _game.PrepareMergedOutput(output);
+        return Run(sources, version, _game.MergedRoot(output), write, progress, warnings);
+    }
+
+    private RestblResult Run(IReadOnlyList<(string Label, ModRoots Roots)> sources, int version, string output, bool write, IProgress<(int Done, int Total)>? progress, List<string> warnings)
     {
         if (!_versions.Contains(version))
             throw new InvalidOperationException($"No vanilla RESTBL for {_game.Name} {VersionName(version)}.");
-        ModRoots roots = _game.FindRoots(mod);
 
-        (string Path, string Full)[] files = Enumerate(roots.Main, "").Concat(roots.Dlc is null ? [] : Enumerate(roots.Dlc, "Aoc/0010/"))
+        (string Label, string Path, string Full)[] files = sources
+            .SelectMany(s => Enumerate(s.Roots.Main, "").Concat(s.Roots.Dlc is null ? [] : Enumerate(s.Roots.Dlc, "Aoc/0010/")).Select(f => (s.Label, f.Path, f.Full)))
             .OrderBy(f => f.Path, StringComparer.Ordinal)
             .ToArray();
-
-        List<string> warnings = [];
 
         byte[] vanillaTable = _vanilla.GetOrAdd(version, _ => TableData.Load(_game, version).ToBinary());
         ResourceSizeTable vanilla = ResourceSizeTable.FromBinary(vanillaTable);
 
-        (string Path, string Full)[] visit = files.Where(f => FileVersion(f.Path) is not { } v || v == version || vanilla.Contains(_game.CanonicalName(f.Path))).ToArray();
+        var visit = files.Where(f => FileVersion(f.Path) is not { } v || v == version || vanilla.Contains(_game.CanonicalName(f.Path))).ToArray();
         foreach (IGrouping<int, string> other in files.Except(visit)
                      .Where(f => !Path.GetFileName(f.Path).StartsWith("ResourceSizeTable.", StringComparison.OrdinalIgnoreCase))
                      .GroupBy(f => FileVersion(f.Path)!.Value, f => f.Path))
@@ -105,6 +134,16 @@ public sealed partial class RestblGenerator
             warnings.Add($"Skipped {other.Count()} file{(other.Count() == 1 ? "" : "s")} named for {VersionName(other.Key)} "
                          + $"({string.Join(", ", other.Take(3))}{(other.Count() > 3 ? ", ..." : "")}), which the {VersionName(version)} table has never listed. "
                          + "If the mod is for a newer version, pick that version.");
+        }
+
+        if (sources.Count > 1)
+        {
+            string[] shared = visit.Where(f => !Path.GetFileName(f.Path).StartsWith("ResourceSizeTable.", StringComparison.OrdinalIgnoreCase))
+                .GroupBy(f => f.Path).Where(g => g.Select(f => f.Label).Distinct().Count() > 1)
+                .Select(g => $"{g.Key} ({string.Join(", ", g.Select(f => f.Label).Distinct())})").ToArray();
+            if (shared.Length > 0)
+                warnings.Add($"{shared.Length} file{(shared.Length == 1 ? " is" : "s are")} in more than one mod, such as {string.Join("; ", shared.Take(3))}. "
+                             + "Their entries fit the largest copy, but the game loads only one of them.");
         }
 
         Scan scan = new(version, vanilla);
@@ -117,7 +156,7 @@ public sealed partial class RestblGenerator
             }
             catch (Exception e)
             {
-                scan.Failures.Add($"{file.Path} was skipped: {e.Message}");
+                scan.Failures.Add($"{(file.Label.Length > 0 ? file.Label + ": " : "")}{file.Path} was skipped: {e.Message}");
             }
 
             progress?.Report((Interlocked.Increment(ref done), visit.Length));
@@ -146,13 +185,13 @@ public sealed partial class RestblGenerator
             if (!table.TryGetSize(name, out uint current) || current < size) table.SetSize(name, size);
         }
 
-        RestblResult result = new(version, roots.Main, null, entries, warnings, files.Length, modified);
+        RestblResult result = new(version, output, null, entries, warnings, files.Length, modified);
         if (!write || !result.Changed) return result;
 
-        string output = Path.Combine(roots.Main, "System", "Resource", TableName(version));
-        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-        File.WriteAllBytes(output, _game.CompressTable(table.ToBinary()));
-        return result with { Written = output };
+        string written = Path.Combine(output, "System", "Resource", TableName(version));
+        Directory.CreateDirectory(Path.GetDirectoryName(written)!);
+        File.WriteAllBytes(written, _game.CompressTable(table.ToBinary()));
+        return result with { Written = written };
     }
 
     private static IEnumerable<(string Path, string Full)> Enumerate(string root, string prefix)
