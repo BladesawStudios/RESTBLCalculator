@@ -4,6 +4,7 @@ const string Usage = """
     usage: restbl <mod or folder of mods> [--game id] [--version 1.4.3] [--dry-run]
            restbl <folder of mods> --merge [--out folder] [--game id] [--version 1.4.3] [--dry-run]
            restbl import <game id> <version> <folder[|prefix]>... [--out data folder]
+           restbl import <file from collect-version.py> [--out data folder]
       games: totk, oot, botw-switch, botw-wiiu. Every mod in a folder gets its own table, or with --merge one table covers them
       all, written to --out or 00_MERGED_RESTBL in the folder. The game is worked out from the mods when it can be, and the
       version defaults to the one a mod already has a RESTBL for, else the latest. Import folders overlay in order, oldest
@@ -101,6 +102,13 @@ static string Outcome(RestblResult result)
 
 int Import(string? dataRoot)
 {
+    if (rest.Count == 2 && File.Exists(rest[1]))
+    {
+        (Game collected, int collectedVersion, int collectedAdded) = VanillaImporter.ImportCollected(rest[1], dataRoot);
+        Console.WriteLine($"Added {collected.Name} {RestblGenerator.VersionName(collectedVersion)} and {collectedAdded} checksums to {collected.DataDir}");
+        return 0;
+    }
+
     if (rest.Count < 4)
     {
         Console.Error.WriteLine(Usage);
