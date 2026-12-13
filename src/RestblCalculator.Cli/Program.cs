@@ -2,13 +2,14 @@ using RestblCalculator.Core;
 
 const string Usage = """
     usage: restbl <mod or folder of mods> [--game id] [--version 1.4.3] [--dry-run]
+           restbl <mod> --all-versions [--game id] [--dry-run]
            restbl <folder of mods> --merge [--out folder] [--game id] [--version 1.4.3] [--dry-run]
            restbl import <game id> <version> <folder[|prefix]>... [--out data folder]
            restbl import <file from collect-version.py> [--out data folder]
       games: totk, oot, botw-switch, botw-wiiu. Every mod in a folder gets its own table, or with --merge one table covers them
       all, written to --out or 00_MERGED_RESTBL in the folder. The game is worked out from the mods when it can be, and the
-      version defaults to the one a mod already has a RESTBL for, else the latest. Import folders overlay in order, oldest
-      version first.
+      version defaults to the one a mod already has a RESTBL for, else the latest; --all-versions writes one for every known
+      version. Import folders overlay in order, oldest version first.
     """;
 
 List<string> rest = [.. args];
@@ -19,6 +20,7 @@ try
 
     bool dryRun = rest.Remove("--dry-run");
     bool merge = rest.Remove("--merge");
+    bool allVersions = rest.Remove("--all-versions");
     string? gameId = Option("--game");
     int? version = Option("--version") is { } text ? ParseVersion(text) : null;
 
@@ -45,6 +47,31 @@ try
     }
 
     IReadOnlyList<string> mods = game.FindMods(rest[0]);
+    if (allVersions)
+    {
+        if (merge || version is not null || mods.Count != 1)
+        {
+            Console.Error.WriteLine("--all-versions takes one mod, without --merge or --version.");
+            return 1;
+        }
+
+        IReadOnlyList<ModResult> perVersion = generator.GenerateVersions(mods[0], write: !dryRun);
+        foreach (ModResult r in perVersion)
+        {
+            if (r.Error is not null) Console.Error.WriteLine($"failed: {r.Error}");
+            else
+            {
+                Console.WriteLine($"{Summary(game, r.Result!)} {Outcome(r.Result!)}");
+                foreach (string warning in r.Result!.Warnings) Console.Error.WriteLine($"{RestblGenerator.VersionName(r.Result.Version)}: warning: {warning}");
+            }
+        }
+
+        Console.WriteLine($"{perVersion.Count} versions: {perVersion.Count(r => r.Result?.Written is not null)} tables written, "
+                          + $"{perVersion.Count(r => r.Result is { Written: null, Changed: true })} previewed, {perVersion.Count(r => r.Result is { Changed: false })} needed none, "
+                          + $"{perVersion.Count(r => r.Error is not null)} failed.");
+        return perVersion.Any(r => r.Error is not null) ? 1 : 0;
+    }
+
     if (merge || mods.Count == 1)
     {
         RestblResult result = merge

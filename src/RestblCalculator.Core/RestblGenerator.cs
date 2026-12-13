@@ -82,6 +82,26 @@ public sealed partial class RestblGenerator
         return results;
     }
 
+    public IReadOnlyList<ModResult> GenerateVersions(string mod, bool write = true, Action<int>? versionStarted = null, IProgress<(int Done, int Total)>? progress = null)
+    {
+        int[] versions = [.. _versions.Order()];
+        List<ModResult> results = [];
+        for (int i = 0; i < versions.Length; i++)
+        {
+            versionStarted?.Invoke(i);
+            try
+            {
+                results.Add(new ModResult(mod, Generate(mod, versions[i], write, progress), null, null));
+            }
+            catch (Exception e)
+            {
+                results.Add(new ModResult(mod, null, null, $"{VersionName(versions[i])}: {e.Message}"));
+            }
+        }
+
+        return results;
+    }
+
     public static string MergedFolder(string folder) => Path.Combine(folder, "00_MERGED_RESTBL");
 
     public RestblResult Generate(string mod, int version, bool write = true, IProgress<(int Done, int Total)>? progress = null)
@@ -197,7 +217,8 @@ public sealed partial class RestblGenerator
     private static IEnumerable<(string Path, string Full)> Enumerate(string root, string prefix)
         => Directory.Exists(root)
             ? Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
-                .Where(f => Path.GetFileName(f) is not ("desktop.ini" or "Thumbs.db" or "rules.txt") && !Path.GetFileName(f).StartsWith('.'))
+                .Where(f => Path.GetFileName(f) is not ("desktop.ini" or "Thumbs.db" or "rules.txt") && !Path.GetFileName(f).StartsWith('.')
+                            && !Path.GetFileName(f).StartsWith("ResourceSizeTable.", StringComparison.OrdinalIgnoreCase))
                 .Select(f => (prefix + Path.GetRelativePath(root, f).Replace('\\', '/'), f))
             : [];
 

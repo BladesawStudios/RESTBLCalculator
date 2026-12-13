@@ -43,6 +43,7 @@ public sealed class App : IDisposable
     private string _runRoot = "";
     private int _runMod;
     private bool _runWrote;
+    private bool _runVersions;
     private (int Done, int Total) _progress;
     private IReadOnlyList<ModResult>? _results;
     private int _selected;
@@ -247,6 +248,16 @@ public sealed class App : IDisposable
         ImGui.SameLine();
         if (ImGui.Button("Preview")) Start(_modList, _mod, write: false);
         Widgets.Tip("Works out the mod's entries without writing anything.");
+        if (_generator is { Versions.Count: > 1 } generator)
+        {
+            ImGui.SameLine();
+            ImGui.BeginDisabled(_modList.Length != 1);
+            if (ImGui.Button("All versions")) StartVersions();
+            Widgets.Tip($"Writes a table for every {generator.Game.Name} version, {RestblGenerator.VersionName(generator.Versions[^1])} to {RestblGenerator.VersionName(generator.Latest)}, "
+                        + "so the mod works on whichever one the player has. Versions the mod fits as it is get none.");
+            ImGui.EndDisabled();
+        }
+
         ImGui.EndDisabled();
 
         ImGui.SameLine(0, Theme.Px(24));
@@ -273,7 +284,8 @@ public sealed class App : IDisposable
         string files = total == 0 ? "Listing files..." : $"{done:N0} / {total:N0} files";
         float fraction = total == 0 ? 0f : (float)done / total;
         ImGui.ProgressBar(_runMods.Length > 1 ? (_runMod + fraction) / _runMods.Length : fraction, new Vector2(-1, ImGui.GetFrameHeight()),
-            _runMods.Length > 1 ? $"Mod {_runMod + 1} of {_runMods.Length}  ·  {files}" : files);
+            _runVersions ? $"{_runMods[_runMod]} ({_runMod + 1} of {_runMods.Length})  ·  {files}"
+            : _runMods.Length > 1 ? $"Mod {_runMod + 1} of {_runMods.Length}  ·  {files}" : files);
     }
 
     private void Results()
@@ -310,12 +322,12 @@ public sealed class App : IDisposable
 
         List<string> parts = [];
         if (_runWrote) parts.Add($"Wrote {written} {(written == 1 ? "table" : "tables")}");
-        else parts.Add($"Preview only, nothing written: {previewed} {(previewed == 1 ? "mod needs" : "mods need")} a table");
+        else parts.Add($"Preview only, nothing written: {previewed} {(_runVersions ? previewed == 1 ? "version needs" : "versions need" : previewed == 1 ? "mod needs" : "mods need")} a table");
         if (none > 0) parts.Add($"{none} needed none");
         if (skipped > 0) parts.Add($"{skipped} skipped");
         if (failed > 0) parts.Add($"{failed} failed");
 
-        Widgets.Banner(failed > 0 ? Icon.Warning : _runWrote ? Icon.Check : Icon.Info, string.Join(", ", parts) + $", from {results.Count} mods.",
+        Widgets.Banner(failed > 0 ? Icon.Warning : _runWrote ? Icon.Check : Icon.Info, string.Join(", ", parts) + (_runVersions ? $", for {results.Count} versions." : $", from {results.Count} mods."),
             failed > 0 ? Theme.Warning : _runWrote ? Theme.Good : Theme.Accent);
     }
 
@@ -329,7 +341,7 @@ public sealed class App : IDisposable
 
         float number = ImGui.CalcTextSize("000,000").X + Theme.Px(8);
         ImGui.TableSetupScrollFreeze(0, 1);
-        ImGui.TableSetupColumn("Mod", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn(_runVersions ? "Version" : "Mod", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("Result", ImGuiTableColumnFlags.WidthFixed, ImGui.CalcTextSize("Needs a table").X + Theme.Px(8));
         ImGui.TableSetupColumn("Added", ImGuiTableColumnFlags.WidthFixed, number);
         ImGui.TableSetupColumn("Grown", ImGuiTableColumnFlags.WidthFixed, number);
@@ -343,7 +355,7 @@ public sealed class App : IDisposable
             ImGui.PushID(i);
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
-            if (ImGui.Selectable(Path.GetRelativePath(_runRoot, mod.Mod), i == _selected, ImGuiSelectableFlags.SpanAllColumns)) SelectResult(i);
+            if (ImGui.Selectable(_runVersions ? _runMods[i] : Path.GetRelativePath(_runRoot, mod.Mod), i == _selected, ImGuiSelectableFlags.SpanAllColumns)) SelectResult(i);
             ImGui.TableNextColumn();
             (string status, Vector4 colour) = mod.Error is not null ? ("Failed", Theme.Error)
                 : mod.Skipped is not null ? ("Skipped", Theme.Warning)
@@ -593,6 +605,7 @@ public sealed class App : IDisposable
         _runRoot = _folder;
         _runMod = 0;
         _runWrote = write;
+        _runVersions = false;
         _progress = default;
         _error = null;
         _run = Task.Run<IReadOnlyList<ModResult>>(() =>
@@ -609,9 +622,30 @@ public sealed class App : IDisposable
         _runRoot = root;
         _runMod = 0;
         _runWrote = write;
+        _runVersions = false;
         _progress = default;
         _error = null;
         _run = Task.Run(() => generator.GenerateAll(mods, version, write, i =>
+        {
+            _runMod = i;
+            _progress = default;
+        }, new Progress(p => _progress = p)));
+    }
+
+    private void StartVersions()
+    {
+        SaveChoices();
+
+        RestblGenerator generator = _generator!;
+        string mod = _modList[0];
+        _runMods = [.. generator.Versions.Order().Select(RestblGenerator.VersionName)];
+        _runRoot = _mod;
+        _runMod = 0;
+        _runWrote = true;
+        _runVersions = true;
+        _progress = default;
+        _error = null;
+        _run = Task.Run(() => generator.GenerateVersions(mod, true, i =>
         {
             _runMod = i;
             _progress = default;
